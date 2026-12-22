@@ -1,24 +1,17 @@
+#!/bin/python3
+import urllib.parse
 import json, sys, re
 from bs4 import BeautifulSoup, NavigableString, Tag, Comment
 
 def clean_stream_markers(soup):
-    """Remove streaming/commit marker comments."""
     for comment in soup.find_all(
         string=lambda text: isinstance(text, Comment)
     ):
-        if re.fullmatch(r"[/a-z-]*", str(comment).strip()):
-            comment.extract()
-
-        text = str(comment).strip()
-        if (
-            text.startswith("?marker ")
-#            or text.startswith("?start ")
-#            or text.startswith("?end")
-        ):
-            comment.extract()
+        comment.extract()
 
 def strip_param(url):
-    return url.removesuffix("?utm_source=chatgpt.com").removesuffix("&utm_source=chatgpt.com")
+    if url is not None:
+        return url.removesuffix("?utm_source=chatgpt.com").removesuffix("&utm_source=chatgpt.com")
 
 def inline_markdown(element):
     """
@@ -39,12 +32,34 @@ def inline_markdown(element):
 
     tag = element.name.lower()
 
-    if tag in ("strong", "b"):
+    if tag == "p":
         content = "".join(
             inline_markdown(child)
             for child in element.children
         )
-        return f"**{content}**"
+
+#        print(element.parent)
+#        print(element.parent.prettify())
+#        print(element.find_previous())
+
+#        print(element.name)  # Should be p
+#        print(previous)      # Should be h1
+        if (
+            element.get("data-d-component") == "text"
+            and "--x-color: var(--d-link-hover-color, var(--d-inherited-text-color, var(--color-text-success, "
+            in element.get("style", "")
+        ):
+            return f"\n*{content}*"
+
+        return f"\n{content}"
+
+#    if tag == "strong":
+#        content = "".join(
+#            inline_markdown(child)
+#            for child in element.children
+#        )
+#        text = content.rstrip()
+#        return f"__{text}__{content[len(text):]}"
 
     if tag in ("em", "i"):
         content = "".join(
@@ -70,33 +85,45 @@ def inline_markdown(element):
 
     if tag == "span":
         if (
-            element.get("data-d-component") == "text"
+            element.has_attr("data-d-inline")
             and (
                 element.has_attr("data-d-default-strong")
                 or (
-                    element.has_attr("data-d-inline")
-                    and "--x-color: var(--d-link-hover-color, var(--d-inherited-text-color, inherit));"
+                    "--x-color: var(--d-link-hover-color, var(--d-inherited-text-color, inherit));"
                     in element.get("style", "")
                 )
             )
+            or element.get("data-d-component") == "badge"
+                and element.get("data-variant") in {"soft", "outline"}
         ):
             content = "".join(
                 inline_markdown(child)
                 for child in element.children
             )
+
+            if element.get("data-d-component") == "caption":
+                content = f"\n\n{content}"
+
             classes = element.get("class", [])
+
+            if (element.get("data-d-component") == "badge"):
+#                and (
+#                "--x-paddingBlockStart: 0px; --x-paddingBlockEnd: 0px;" in element.get("style", "")
+#                )
+                if "x1k4tb9n" in classes or "x-default-marker" in classes or  "xk50ysn" in classes:
+                    content = f"*{content}*"
+                return f"{content}"
 
             if "x1k4tb9n" in classes:
                 return f"*{content}*"
 
-#            if "x1s688f" in classes:
             return f"**{content}**"
 
     if tag == "a":
         content = "".join(
             inline_markdown(child)
             for child in element.children
-        ).strip()
+        ).replace("**","").strip()
 
         href = strip_param(element.get("href"))
 
@@ -105,27 +132,44 @@ def inline_markdown(element):
 
         return content
 
-    if tag == "code":
-        content = element.get_text()
+#    if tag == "code":
+#        content = element.get_text()
         # Markdown inline-code fences must be longer than any
         # consecutive run of backticks in the content.
-        max_backticks = 0
-        current = 0
-        for char in content:
-            if char == "`":
-                current += 1
-                max_backticks = max(max_backticks, current)
-            else:
-                current = 0
-        delimiter = "`" * max(1, max_backticks + 1)
+#        max_backticks = 0
+#        current = 0
+#        for char in content:
+#            if char == "`":
+#                current += 1
+#                max_backticks = max(max_backticks, current)
+#            else:
+#                current = 0
+#        delimiter = "`" * max(1, max_backticks + 1)
         # CommonMark convention: add spaces when the content
         # starts/ends with a backtick so the delimiters are clear.
-        if (
-            content.startswith("`")
-            or content.endswith("`")
-        ):
-            return f"{delimiter} {content} {delimiter}"
-        return f"{delimiter}{content}{delimiter}"
+#        if (
+#            content.startswith("`")
+#            or content.endswith("`")
+#        ):
+#            return f"{delimiter} {content} {delimiter}"
+#        return f"{delimiter}{content}{delimiter}"
+
+    if tag in ("code") and element.get("data-d-component") == "code":
+        content = "".join(
+            inline_markdown(child)
+            for child in element.children
+        )
+        return f"`{content}`"
+
+    if tag == "img" and element.get("data-d-component") == "svg":
+        src = element.get("src")
+        if src.startswith("data:image/svg+xml;charset=utf-8"):
+            from urllib.parse import unquote
+            svg = unquote(src.split(",", 1)[1])
+            return f"```xml\n{svg}\n```"
+
+    if tag == "svg" and element.get("data-icon-name") == "arrow-down":
+        return f"\n$\downarrow$"
 
     return "".join(
         inline_markdown(child)
@@ -147,7 +191,7 @@ def convert_math(soup):
         is_display = math.get("display") == "block"
 
         if is_display:
-            replacement = f"\n$$\n{latex}\n$$\n"
+            replacement = f"\n\[\n{latex}\n\]\n"
         else:
             replacement = f"${latex}$"
 
@@ -163,11 +207,6 @@ def convert_math(soup):
             )
 
         if container:
-            # Remove the rendered HTML to avoid duplicate math text.
-#            katex_html = container.select_one(".katex-html")
-#            if katex_html:
-#                katex_html.decompose()
-
             container.replace_with(
                 NavigableString(replacement)
             )
@@ -216,7 +255,7 @@ def convert_assistant_links(soup):
         if links:
             inside_table = button.find_parent("table") is not None
             separator = "<br>" if inside_table else "\n"
-            prefix = " " if inside_table else ""
+            prefix = " " if inside_table else " "
 
             button.replace_with(
                 prefix + separator.join(links)
@@ -247,7 +286,6 @@ def convert_assistant_links(soup):
             if not links:
                 title = button.get("aria-label", "")
 
-                # "Citation: openai — GPT-5 is here - OpenAI plus 1 more"
                 if " — " in title:
                     title = title.split(" — ", 1)[1]
                     title = title.split(" plus ", 1)[0]
@@ -263,21 +301,70 @@ def convert_assistant_links(soup):
         if links:
             inside_table = button.find_parent("table") is not None
             separator = "<br>" if inside_table else "\n"
-            prefix = " " if inside_table else ""
+            prefix = " " if inside_table else " "
 
             button.replace_with(
                 prefix + separator.join(links)
             )
 
+#    and any(name in element.get("class", []) for name in ["somename", "somename2"])
+def convert_ui_block(soup):
+    results = (
+        soup.find_all("div", attrs={"data-d-component": "slider"})
+        + soup.find_all("summary")
+        + soup.find_all("div", attrs={"data-user-message-actions": ""})
+        + soup.find_all("div", attrs={"data-d-component": "pressable", "data-d-direction": "col", "data-d-auto-spacing": ""})
+        + soup.find_all("button", attrs={"data-d-component": "button"})
+        + soup.find_all("button", attrs={"type": "button", "data-markdown-copy":"exclude"})
+    )
+    for element in results:
+        element.decompose()
+    for element in soup.find_all("div"):
+        if (
+            element.get("data-d-component") == "box"
+            and element.get("data-d-direction") == "col"
+            and ((
+                "--x-gap: calc(var(--spacing, 0.25rem) * 1);"
+                in element.get("style", "")
+                and "x15eiy0f" not in element.get("class", [])
+#xdj266r
+            ) or element.has_attr("data-d-auto-spacing"))
+        ):
+            text = inline_markdown(element)
+            element.replace_with(
+                "\n\n"
+                + text
+            )
+    for element in soup.find_all("div"):
+        if (
+            element.get("data-d-component") == "radio"
+        ):
+            text = inline_markdown(element)
+            element.replace_with(
+                "\n  - [ ] "
+                + text
+            )
+
+    for element in soup.find_all("div"):
+        if (
+            element.get("data-d-component") == "badge"
+#           and element.get("data-color") in {"success", "info", "warning", "danger", "discovery", "secondary"}
+            and element.get("data-variant") in {"soft", "outline"}
+        ):
+            text = inline_markdown(element)
+            element.replace_with(
+                "*" + text + "*"
+            )
+
 def convert_tables(soup):
     """Convert HTML tables to Markdown tables."""
-    for container in soup.select(
-        "[data-assistant-markdown-table], "
-        'div[data-d-component="table"]'
-#        "div:has(> div > table)"
-#        "div > div:has(> table)"
-    ):
-        for table in container.find_all("table"):
+#    for container in soup.select(
+#        "[data-assistant-markdown-table], "
+#        'div[data-d-component="table"], '
+##        "div:has(> div > table)"
+##        "div > div:has(> table)"
+#    ):
+    for table in soup.find_all("table"):
             rows = []
 
             for tr in table.find_all("tr"):
@@ -351,10 +438,10 @@ def convert_tables(soup):
 
             markdown = [
                 "| " + " | ".join(header) + " |",
-                "| " + " | ".join(
+                "|" + "|".join(
                     alignment_markers.get(alignment, "---")
                     for alignment in alignments
-                ) + " |",
+                ) + "|",
             ]
 
             for row in rows[1:]:
@@ -395,35 +482,41 @@ def render_list_item_content(li):
         if not isinstance(node, Tag):
             return ""
 
-        if node.name in ("ul", "ol"):
+        if node.name in ("ul"):
             return ""
+
+        if node.name in ("span"):
+            return (
+                ""
+                + node.get_text()
+                + ""
+            )
 
         if node.name == "pre":
             return (
-                "\n\n```\n"
+                "\n```\n"
                 + node.get_text().rstrip("\n")
-                + "\n```\n\n"
+                + "\n```\n"
             )
 
-        # Preserve inline formatting when the subtree has no lists.
-        if not node.find(["ul", "ol"]):
-            return inline_markdown(node)
-
-        # A wrapper contains a nested list: render its children
-        # individually, omitting the list but keeping surrounding text.
-        return "".join(
-            render_without_lists(child)
-            for child in node.children
-        )
+        # Render this element's inline formatting while excluding nested lists.
+        parts = []
+        for child in node.children:
+            if isinstance(child, Tag) and child.name in ("ol", "ul"):
+                continue
+            if isinstance(child, Tag) and child.find(["ol", "ul"]):
+                parts.append(render_without_lists(child))
+            else:
+                parts.append(inline_markdown(child))
+        return "".join(parts)
 
     for child in li.children:
-        rendered = render_without_lists(child)
+        rendered = inline_markdown(child)
         if rendered:
             inline_parts.append(rendered)
 
     flush_inline()
-    return "\n\n".join(parts)
-
+    return "\n".join(parts)
 
 def render_list(list_element, depth=0):
     """
@@ -454,7 +547,7 @@ def render_list(list_element, depth=0):
                 if ordered
                 else ["*", "+", "-"][depth % 3]
             )
-            indentation = "  " * depth
+            indentation = "    " * depth
 
             text = render_list_item_content(child)
             text_lines = text.splitlines()
@@ -514,9 +607,9 @@ def convert_lists(soup):
         # Keep the generated Markdown as an explicit text node.
         list_element.replace_with(
             NavigableString(
-                "\n"
-                + "\n".join(markdown)
-                + "\n"
+                "\n" +
+                "\n".join(markdown)
+                + "\n\n"
             )
         )
 
@@ -546,20 +639,26 @@ def convert_blockquotes(soup):
 def convert_headings(soup):
     """Convert HTML headings to Markdown headings."""
     for level in range(1, 7):
-        for heading in soup.find_all(
-            f"h{level}"
-        ):
-            text = inline_markdown(
-                heading
-            ).strip()
+        headings = list(soup.find_all(f"h{level}"))
+    
+        for heading in headings:
+            if heading.parent is None:
+                continue
 
-            heading.replace_with(
-                "\n"
-                + ("#" * level)
-                + " "
-                + text
-                + "\n"
-            )
+            text = inline_markdown(heading).strip()
+
+#            parent = heading.find_parent("div")
+#            if parent and (
+#                parent.get("data-d-component") == "row"
+#                and parent.get("data-d-direction") == "row"
+#            ):
+#                replacement = f"\n{'#' * level} {text} "
+#            else:
+#                replacement = f"\n{'#' * level} {text}"
+
+            replacement = f"\n{'#' * (level+1)} {text}\n"
+
+            heading.replace_with(replacement)
 
 def convert_code_blocks(soup):
     """
@@ -659,13 +758,11 @@ def convert_code_blocks(soup):
         return ""
 
     # Handle HTML code components first.
-    for section in reversed(
-        soup.select(
+    for section in reversed(soup.select(
 '[data-conversation-component="html-code"], '
 '[data-assistant-writing-block], '
-'div > [data-code-block="true"]'
-    )
-    ):
+'[data-code-block="true"]')):
+
          if section.parent is None:
              continue
      
@@ -674,19 +771,44 @@ def convert_code_blocks(soup):
          )
      
          language = ""
-         if header is not None:
-             label = header.select_one(
-#                 ':scope > div.min-w-0.flex-1'
-                 ':scope > div'
-             )
-             if label is not None:
-                 language = label.get_text(strip=True).lower()
-     
-         code = section.select_one("pre > code")
-         if code is None:
-             continue
-     
-         content = code.get_text()
+
+         language_element = section.select_one(".min-w-0.truncate.flex-1")
+
+         language = (
+             language_element.get_text(strip=True).lower()
+             if language_element else ""
+         )
+         if language is None:   
+           if header is None and section.get('data-conversation-component') == 'html-code':
+               language = "html"
+
+#         print("Section:", section.name, section.get("data-code-block"))
+#         print("Header found:", header is not None)
+
+           elif header is not None:
+               label = header.select_one(
+                   '.min-w-0'
+               )
+               if label is not None:
+                   language = label.get_text(strip=True).lower()
+
+#         print("Language:", repr(language))
+         code_container = section.find_parent(attrs={"data-chatgpt-copy-code": True})
+
+         if code_container is None:
+            code_container = section.select_one("[data-chatgpt-copy-code]")
+         if code_container is None:
+            continue
+         content = code_container.get("data-chatgpt-copy-code", "")
+
+         if content is None:
+           code = section.select_one("pre > code")
+           if code is None:
+               code = section.select_one("div > code")
+           if code is None:
+               continue
+           if code is not None:   
+             content = code.get_text()
          section.replace_with(to_markdown(content, language))
 
     # Handle standard <pre> blocks.
@@ -702,9 +824,22 @@ def convert_code_blocks(soup):
             content = code.get_text()
 
         language = (
-            get_language_from_classes(code)
+            code.get("data-code-language", "")
             if code is not None
             else ""
+        )
+        if language:
+            previous = pre.find_previous_sibling("div")
+            if previous is not None:
+                previous.decompose()
+
+        language = (
+            language
+            or (
+                get_language_from_classes(code)
+                if code is not None
+                else ""
+            )
         )
 
         language = (
@@ -714,14 +849,13 @@ def convert_code_blocks(soup):
 
         pre.replace_with(to_markdown(content, language))
 
-    # ---------------------------------------------------------------
     # Virtualized code editors
     #
     # Both the language identity and the virtualized editor are
     # children of:
     #
     # <div aria-label="Code Preview">
-    # ---------------------------------------------------------------
+
     for preview in soup.find_all(
         attrs={"aria-label": "Code Preview"}
     ):
@@ -806,7 +940,43 @@ def convert_code_blocks(soup):
 def convert_horizontal_rules(soup):
     """Convert <hr> to Markdown horizontal rules."""
     for hr in soup.find_all("hr"):
-        hr.replace_with("\n---\n")
+        hr.replace_with("\n\n---\n\n")
+
+    for dr in soup.select(
+        'div[data-d-component="divider"]'
+    ):
+        dr.replace_with("\n\n---\n\n")
+
+    for element in soup.find_all("div"):
+        if (
+            element.get("data-d-component") == "box"
+            and element.get("data-d-direction") == "col"
+            and "x86bw1a" in element.get("class", [])
+        ):
+            element.insert_before("\n***\n")
+            element.insert_after("\n***\n")
+
+def convert_paragraphs(soup):
+    """Convert HTML paragraphs into separated Markdown paragraphs."""
+    for paragraph in soup.find_all(["p", "span", "img", "a", "svg", "li"]):
+        if paragraph.find_parent(
+            ["li", "blockquote", "table", "pre"]
+        ):
+            continue
+        content = inline_markdown(paragraph)
+
+        if paragraph.name == "span":
+           paragraph.replace_with(content)
+        elif paragraph.name == "p":
+            previous = paragraph.find_previous_sibling()
+            if previous and previous.name == "h1":
+                continue
+            else:
+                paragraph.replace_with("\n"+content + "\n")
+        else:
+          paragraph.replace_with(
+              "\n\n" + content + "\n\n"
+          )
 
 def clean_output(text):
     """
@@ -833,63 +1003,54 @@ def clean_output(text):
 
     return "\n".join(output).strip()
 
-def convert_paragraphs(soup):
-    """Convert HTML paragraphs into separated Markdown paragraphs."""
-    for paragraph in soup.find_all(["p", "span"]):
-        if paragraph.find_parent(
-            ["li", "blockquote", "table", "pre"]
-        ):
-            continue
-
-        content = inline_markdown(paragraph).strip()
-
-        paragraph.replace_with(
-            "\n\n" + content + "\n\n"
-        )
-
-def main():
-    html = sys.stdin.read()
-
-    soup = BeautifulSoup(
-        html,
-        "html.parser",
-    )
-
-    # ------------------------------------------------------------
+PARSERS = [
     # Conversion order matters.
-    # ------------------------------------------------------------
 
     # Remove internal streaming markers first.
-    clean_stream_markers(soup)
+    clean_stream_markers,
 
     # Math must be converted before structures containing it.
-    convert_math(soup)
+    convert_math,
 
     # Convert assistant source/reference UI.
-    convert_assistant_links(soup)
+    convert_assistant_links,
 
     # Tables before generic text extraction.
-    convert_tables(soup)
+    convert_tables,
 
-    # Lists recursively preserve <ul>/<ol> hierarchy and type.
-    convert_lists(soup)
+    convert_horizontal_rules,
 
     # Code blocks must be converted before generic inline <code>.
-    convert_code_blocks(soup)
+    convert_code_blocks,
+
+    convert_ui_block,
+    # Lists recursively preserve <ul>/<ol> hierarchy and type.
+    convert_lists,
 
     # Other block-level structures.
-    convert_blockquotes(soup)
-    convert_headings(soup)
-    convert_horizontal_rules(soup)
+    convert_blockquotes,
 
-    convert_paragraphs(soup)
+    convert_paragraphs,
+    convert_headings,
+]
+
+def parse(html):
+    soup = BeautifulSoup(html, "html.parser")
+
+    for p in PARSERS:
+        p(soup)
 
     # Everything remaining is ordinary text or already-generated
     # Markdown strings.
     result = soup.get_text()
 
-    print(clean_output(result))
+    return(clean_output(result))
 
+def main():
+    with open(sys.argv[1], encoding="utf-8") as f:
+        html = f.read()
+    print(parse(html))
+#    html = sys.stdin.read()
 
 if __name__ == "__main__":
     main()
