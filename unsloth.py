@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
 
-import argparse
-import json
-import re
-import time
-import uuid
+import argparse, json, re, time, uuid
 
-
-THINKING_RE = re.compile(
-    r"^\s*<thinking>\s*\n?(.*?)\n?\s*</thinking>\s*(?:\n\n|\n)?",
-    re.DOTALL,
-)
-
+#THINKING_RE = re.compile(
+##    r"^\s*<thinking>\s*\n?(.*?)\n?\s*</thinking>\s*(?:\n\n|\n)?",
+#    r"^<thinking>\n(.*?)\n</thinking>\n\n",
+#    re.DOTALL,
+#)
 
 def uid():
     return str(uuid.uuid4())
@@ -88,7 +83,7 @@ def split_thinking(content):
     if not reasoning_parts:
         return None, content
 
-    reasoning_content = "\n\n## TOOL_CALL\n\n".join(
+    reasoning_content = "\n\n## *[Calling tool]*\n\n".join(
         part.strip() for part in reasoning_parts
     )
 
@@ -127,7 +122,7 @@ def build_messages(unsloth_messages, format_name):
 
     nodes = [root]
     parent_id = root_id
-
+    int = 0
     for src in unsloth_messages:
         role = src.get("role")
 
@@ -136,22 +131,25 @@ def build_messages(unsloth_messages, format_name):
 
         node_id = uid()
         source_content = src.get("content", "")
+        int += 1
+        current_timestamp = root_timestamp + int
 
         node = {
             "convId": conv_id,
             "type": "text",
-            "timestamp": now_ms(),
+            "timestamp": current_timestamp,
             "role": role,
             "content": "",
             "id": node_id,
-            "parent": parent_id
+            "parent": parent_id,
+            "children": [],
         }
 
         if role == "assistant":
             reasoning, content = split_thinking(source_content)
 
             node["content"] = content
-            node["model"] = "gpt-5.6-luna"
+            node["model"] = "gpt-6-luna"
 
             # IMPORTANT:
             # reasoningContent and content belong to THIS SAME node/ID.
@@ -178,19 +176,6 @@ def build_messages(unsloth_messages, format_name):
 
         elif role == "tool":
             node["content"] = as_text(source_content)
-
-            # Tool result is the CONTENT of the tool message.
-            #
-            # For --format jsonl (time):
-            #   content remains the raw result, e.g.
-            #   {"result":"2026-08-01T11:00:51+01:00","timezone":"UTC"}
-            #
-            # For --format json (facts):
-            #   content remains the search-result text, e.g.
-            #   Title: Unsloth (software) - Wikipedia
-            #   URL: https://...
-            #
-            # Thus no parsing/reconstruction is needed here.
             if "tool_call_id" in src:
                 node["toolCallId"] = src["tool_call_id"]
             elif "toolCallId" in src:
@@ -209,12 +194,12 @@ def build_messages(unsloth_messages, format_name):
         parent_id = node_id
 
         # Prevent identical timestamps in very fast conversions.
-        time.sleep(0.001)
+        #time.sleep(0.001)
 
     return conv_id, nodes, parent_id
 
 
-def convert_time(unsloth):
+def convert_time(unsloth): #jsonl
     source_messages = unsloth["messages"]
 
     if not isinstance(source_messages, list):
@@ -228,13 +213,15 @@ def convert_time(unsloth):
     first_user = first_user_message(source_messages)
 
     metadata = {
-        "type":"session",
         "harness":"llama.app",
+        "type":"session",
         "currNode": leaf_id,
         "id": conv_id,
         "lastModified": nodes[-1]["timestamp"],
-        "name": as_text(first_user.get("content")),
+        "name": as_text(first_user.get("content"))[:30],
         "reasoningEffort": "low",
+        "disabledToolCategories":["browser"],
+        "disabledTools":["browser:search_chats","browser:get_info","browser:get_datetime","browser:run_javascript"]
     }
 
     return [
@@ -249,7 +236,7 @@ def convert_time(unsloth):
     ]
 
 
-def convert_facts(unsloth):
+def convert_facts(unsloth): #json
     source_messages = unsloth["messages"]
 
     if not isinstance(source_messages, list):
@@ -264,7 +251,7 @@ def convert_facts(unsloth):
 
     conv = {
         "id": conv_id,
-        "name": as_text(first_user.get("content")),
+        "name": as_text(first_user.get("content"))[:30],
         "lastModified": nodes[-1]["timestamp"],
         "currNode": leaf_id,
         "thinkingEnabled": True,
